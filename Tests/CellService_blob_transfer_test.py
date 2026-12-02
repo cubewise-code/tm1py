@@ -385,13 +385,28 @@ class TestBlobTransfer(unittest.TestCase):
             raised = type(e).__name__
         return raised, cells(self.tm1, NUMERIC_TARGET, measure=NUMERIC_MEASURE)
 
-    def test_numeric_cube_lean_load_treats_invalid_values_like_legacy_load(self):
-        # legacy converts the value with StringToNumber; lean reads the value column as a number
-        for value in ("abc", "", None):
-            with self.subTest(value=value):
-                legacy = self.write_to_numeric_cube(value, lean_ti=False)
-                lean = self.write_to_numeric_cube(value, lean_ti=True)
-                self.assertEqual(legacy, lean)
+    def test_numeric_cube_lean_load_rejects_a_non_numeric_value(self):
+        # lean reads the value column as a number, so a non-numeric value rejects its row and the existing cell is
+        # kept. Legacy converts it with StringToNumber and writes 0 over the existing cell. Both report the error
+        valid = {("plain", "e2", "Value"): 7}
+
+        self.assertEqual(
+            ("TM1pyWritePartialFailureException", {("plain", "e1", "Value"): 5, **valid}),
+            self.write_to_numeric_cube("abc", lean_ti=True),
+        )
+        self.assertEqual(
+            ("TM1pyWritePartialFailureException", valid),
+            self.write_to_numeric_cube("abc", lean_ti=False),
+        )
+
+    def test_numeric_cube_empty_value_clears_the_cell_like_legacy_load(self):
+        for value in ("", None):
+            for lean_ti in (True, False):
+                with self.subTest(value=value, lean_ti=lean_ti):
+                    self.assertEqual(
+                        (None, {("plain", "e2", "Value"): 7}),
+                        self.write_to_numeric_cube(value, lean_ti=lean_ti),
+                    )
 
     def test_attribute_cube_round_trip(self):
         attribute_cube = "}ElementAttributes_" + D1

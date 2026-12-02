@@ -156,8 +156,9 @@ class FileService(ObjectService):
 
         Called on the target. Client memory stays at about one chunk (one part with multipart upload),
         whatever the file size. A UTF-8 BOM at the start of the source file is not copied.
-        An existing target file is overwritten. If the target's session has expired, the copy runs once more after
-        reconnecting, with a new stream from the source (a streamed upload can't be resent).
+        An existing target file is overwritten. If the target's session has expired and the target connects with
+        `re_connect_on_session_timeout`, the copy runs once more after reconnecting, with a new stream from the source
+        (a streamed upload can't be resent).
 
         :param source: FileService of the source instance (may be this instance)
         :param file_name: file name in root or path to file on the source
@@ -169,33 +170,34 @@ class FileService(ObjectService):
         :param max_mb_per_part: megabytes per part with multipart upload
         :return: number of bytes sent to the target
         :raises ValueError: when source and target are the same file on the same connection
-        :raises TM1pyFileTransferException: when the bytes sent differ from the source file's size. The incomplete
-        target file is removed
+        :raises TM1pyFileTransferException: when the source stream ends short of (or runs past) the source file's
+        size, e.g. a dropped source connection or a file changed during the copy. Raised while sending, so the target
+        is never left waiting for missing bytes. The incomplete target file is removed
         """
         target_file_name = file_name if target_file_name is None else target_file_name
         if source._rest is self._rest and Path(file_name) == Path(target_file_name):
             raise ValueError(f"Source and target are the same file: '{file_name}'. Pass another 'target_file_name'")
         size = source.get_size(file_name, **kwargs)
 
-        def copy() -> Tuple[int, int]:
+        def copy() -> int:
             return self._copy_stream(
                 source, file_name, target_file_name, size, chunk_size, multi_part_upload, max_mb_per_part, **kwargs
             )
 
         try:
-            sent, length = copy()
-        except TM1pyRestException as e:
-            # A streamed upload can't be resent, so a 401 from an expired session on the target is returned after
-            # RestService reconnects. The source can be read again, so the copy is run once more with a new stream
-            if e.status_code != 401:
-                raise
-            sent, length = copy()
-
-        if sent != length:
+            try:
+                sent = copy()
+            except TM1pyRestException as e:
+                # A streamed upload can't be resent, so a 401 from an expired session on the target is returned after
+                # RestService reconnects. The source can be read again, so the copy is run once more with a new stream
+                if e.status_code != 401:
+                    raise
+                sent = copy()
+        except TM1pyFileTransferException:
             # the target holds an incomplete copy
             with suppress(Exception):
                 self.delete(target_file_name, **kwargs)
-            raise TM1pyFileTransferException(str(file_name), sent, length)
+            raise
 
         if remove_source:
             source.delete(file_name, **kwargs)
@@ -212,8 +214,13 @@ class FileService(ObjectService):
         multi_part_upload: Optional[bool],
         max_mb_per_part: float,
         **kwargs,
-    ) -> Tuple[int, int]:
-        """Stream one file from `source` into this file store. Returns the bytes sent and the bytes expected."""
+    ) -> int:
+        """Stream one file from `source` into this file store. Returns the bytes sent
+
+        :raises TM1pyFileTransferException: as soon as the source stream runs past or ends short of its size. The
+        upload declares its length up front on v11, so a short stream would otherwise leave the target waiting for
+        bytes that never come
+        """
         sent = 0
         with source.get_stream(file_name, chunk_size=chunk_size, **kwargs) as chunks:
             chunks, has_bom = self._strip_bom(chunks)
@@ -222,8 +229,12 @@ class FileService(ObjectService):
             def counted() -> Iterator[bytes]:
                 nonlocal sent
                 for chunk in chunks:
+                    if sent + len(chunk) > length:
+                        raise TM1pyFileTransferException(str(file_name), sent + len(chunk), length)
                     sent += len(chunk)
                     yield chunk
+                if sent != length:
+                    raise TM1pyFileTransferException(str(file_name), sent, length)
 
             self.update_or_create(
                 target_file_name,
@@ -233,7 +244,7 @@ class FileService(ObjectService):
                 content_length=length,
                 **kwargs,
             )
-        return sent, length
+        return sent
 
     @staticmethod
     def _strip_bom(chunks: Iterable[bytes]) -> Tuple[Iterator[bytes], bool]:

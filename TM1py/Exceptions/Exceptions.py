@@ -311,6 +311,6 @@ class TM1pyFileTransferException(TM1pyException):
 
         message = (
             f"Transfer of '{file_name}' sent {sent} bytes, expected {expected}. "
-            f"The source file may have changed during the transfer"
+            f"The source connection may have dropped or the source file changed during the transfer"
         )
         super(TM1pyFileTransferException, self).__init__(message)

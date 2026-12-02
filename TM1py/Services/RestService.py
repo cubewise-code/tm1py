@@ -299,7 +299,9 @@ class RestService:
 
         :param stream: return the response unread, to be consumed with `iter_content` (and closed) by the caller.
         A request with a streamed response or an iterable body runs in sync mode (async mode only returns a complete
-        body) and is never compressed or retried (an iterable body can only be sent once).
+        body), is never compressed, and is not retried after a remote disconnect. After a session-timeout reconnect,
+        a streamed response is requested once more; an iterable body is not resent (it can only be sent once) and the
+        401 is returned.
         """
         url, data = self._url_and_body(url=url, data=data, encoding=encoding)
         streamed = stream or is_streamed_body(data)
@@ -734,7 +736,7 @@ class RestService:
         :param timeout: Number of seconds that the client will wait to receive the first byte.
         :param cancel_at_timeout: Abort operation in TM1 when timeout is reached
         :param encoding:
-        :param stream: return the response unread (sync mode, no retry). The caller must close it.
+        :param stream: return the response unread (sync mode; see `request` for retries). The caller must close it.
         :return: response object or async_id
         """
 

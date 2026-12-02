@@ -381,8 +381,8 @@ def _view_build_ti(profile: CubeProfile, spec: ExportSpec) -> List[str]:
 
 
 def _native_view_build_ti(profile: CubeProfile, native_view, cube: str, view: str) -> List[str]:
-    """One temporary subset per cube dimension, in cube order. A dimension the view doesn't mention gets its
-    default member, as it would in MDX."""
+    """One temporary subset per cube dimension, in cube order, except where the view references a named subset,
+    which is assigned as is. A dimension the view doesn't mention gets its default member, as it would in MDX."""
     cube_dimensions = {lower_and_drop_spaces(dimension): dimension for dimension in profile.dimensions}
     selections = {}
     for selection in (*native_view.columns, *native_view.rows, *native_view.titles):

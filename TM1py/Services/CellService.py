@@ -1601,7 +1601,8 @@ class CellService(ObjectService):
         :param skip_variables: variables that are not written to the file
         :param header: column labels for a header line (the value column's label is added); None for no header
         :param variable_hierarchies: dimension or hierarchy unique name per variable. Only used with `lean_ti`
-        :param profile: facts about the cube. Only used with `lean_ti`
+        :param profile: facts about the cube; built with defaults when None. Lean TI needs the full profile
+        (string measures, quoted dimensions)
         :param view_definition: NativeView or MDX string the process builds as temporary view `view_name`.
         Requires `lean_ti`
         :param aliases: {dimension: alias attribute} written instead of element names. Only used with `lean_ti`
@@ -1672,6 +1673,8 @@ class CellService(ObjectService):
         The view the process reads is built inside the process as a temporary object, so nothing is left on the
         server. An MdxBuilder is read through a native view (faster) unless the query can't be expressed as one
         (tuples, calculated members, alternate hierarchies, ...); then, and for an MDX string, through an MDX view.
+        A native view doesn't carry NON EMPTY over, so with `skip_zeros=False` it can export more cells than the same
+        query read through an MDX view.
 
         :param mdx: the cells to export, as an MdxBuilder or an MDX string. Pass either this or a cube and view
         :param cube_name: cube of an existing public view to export
@@ -1686,8 +1689,10 @@ class CellService(ObjectService):
         :param sandbox_name: export from this sandbox
         :return: name of the file in the file store
         :raises ValueError: for an invalid source, an unknown alias dimension or attribute, or an unknown sandbox,
-        before anything runs on the server
+        before the export process runs
         :raises TM1pyExportFailureException: when the export process fails. Its partial file is removed
+        :raises TM1pyNotDataAdminException: when the user is not a data admin
+        :raises TM1pyNotOpsAdminException: when the user is not an ops admin
         """
         if (mdx is None) == (view_name is None) or (view_name is None) != (cube_name is None):
             raise ValueError("Pass either 'mdx', or 'cube_name' and 'view_name'")
@@ -1852,7 +1857,9 @@ class CellService(ObjectService):
         The generated load reads every line as a cell, so the file must have no header line: export it with
         `include_header=False` (the default). A header is for your own process, which can skip it.
 
-        The file is removed after a successful load and kept after a failed one, for inspection.
+        With `remove_blob` (the default), the file is removed after a successful load; it is always kept after a
+        failed one, for inspection. With `process_name`, only `timeout` and `cancel_at_timeout` from `kwargs` are
+        passed on to the process execution.
 
         :param file_name: name of the file in the file store
         :param cube_name: cube to load into. Pass either this or `process_name`
@@ -1872,6 +1879,9 @@ class CellService(ObjectService):
         :raises ValueError: for an invalid target, or a cube-only option passed with `process_name`
         :raises TM1pyWriteFailureException: when the load fails
         :raises TM1pyWritePartialFailureException: when the load finishes with minor errors
+        :raises TM1pyVersionException: for `deactivate_transaction_log` or `reactivate_transaction_log` on v12
+        :raises TM1pyNotDataAdminException: when the user is not a data admin
+        :raises TM1pyNotOpsAdminException: when the user is not an ops admin
         """
         if (cube_name is None) == (process_name is None):
             raise ValueError("Pass either 'cube_name' or 'process_name'")
@@ -1954,6 +1964,7 @@ class CellService(ObjectService):
         :param dimension: a dimension with a set on the columns or rows of `mdx`
         :param parts: number of slices. Fewer are returned when the set has fewer elements
         :return: one MdxBuilder per slice; empty when the set is empty
+        :raises ValueError: when `parts` is less than 1, or `dimension` has no set on the columns or rows
         """
         if parts < 1:
             raise ValueError("'parts' must be at least 1")
@@ -5545,7 +5556,7 @@ class CellService(ObjectService):
         if not cube_dimensions:
             cube_dimensions = self.get_dimension_names_for_writing(cube_name)
 
-        # checks and lookups that can fail run before the temporary view is created, so no view is left behind
+        # checks and lookups that can fail run before the view is created, so no view is left behind
         if sandbox_name:
             self._assert_sandbox_exists(sandbox_name)
 

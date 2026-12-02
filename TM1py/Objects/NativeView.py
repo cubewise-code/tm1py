@@ -250,7 +250,8 @@ class NativeView(DynamicPropertiesMixin, View):
         for a list of members, otherwise a subset holding the set's MDX expression. Each WHERE member becomes a
         title. NON EMPTY is not carried over.
 
-        Names come from the MdxBuilder, which keeps dimension and cube names lower-cased and without spaces.
+        Names come from the MdxBuilder: the cube and the axis sets' dimensions are lower-cased and without spaces;
+        WHERE members keep the caller's spelling.
 
         :raises NotImplementedError: for a query a native view built in TI can't express: tuples on an axis,
         calculated members, more than two axes, a set that isn't a hierarchy set, one dimension in several places,
@@ -292,6 +293,7 @@ class NativeView(DynamicPropertiesMixin, View):
                 else:
                     view.add_row(dimension, subset)
 
+        # mdxpy stores WHERE members as typed, not escaped, so unlike the axis sets they need no unescaping
         for member in mdx_builder._where.members:
             claim(member.dimension, member.hierarchy)
             view.add_title(

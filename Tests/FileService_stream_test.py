@@ -7,6 +7,7 @@ configured in config.ini and are skipped otherwise.
 import configparser
 import hashlib
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -91,8 +92,70 @@ class TestTransferFromChecks(unittest.TestCase):
         source, target = self.file_service(), self.file_service()
 
         with patch.object(source, "get_size", return_value=10), patch.object(
-            target, "_copy_stream", return_value=(5, 10)
+            target, "_copy_stream", side_effect=TM1pyFileTransferException(SOURCE_FILE, 5, 10)
         ), patch.object(target, "delete") as delete:
+            with self.assertRaises(TM1pyFileTransferException):
+                target.transfer_from(source, SOURCE_FILE, target_file_name=TARGET_FILE)
+
+        delete.assert_called_once_with(TARGET_FILE)
+
+    def copy_stream(self, source_chunks, size):
+        """Run _copy_stream with a source yielding `source_chunks` and an upload that sends its body like requests.
+
+        Returns the bytes the upload received and _copy_stream's result (or the exception it raised)."""
+        source, target = self.file_service(), self.file_service()
+        received = []
+
+        @contextmanager
+        def get_stream(*args, **kwargs):
+            yield iter(source_chunks)
+
+        def update_or_create(file_name, body, **kwargs):
+            for chunk in body:
+                received.append(chunk)
+
+        with patch.object(source, "get_stream", get_stream), patch.object(target, "update_or_create", update_or_create):
+            try:
+                result = target._copy_stream(source, SOURCE_FILE, TARGET_FILE, size, 4, None, 50)
+            except TM1pyFileTransferException as e:
+                result = e
+        return b"".join(received), result
+
+    def test_copy_stream_sends_a_complete_file(self):
+        received, result = self.copy_stream([BOM + b"abc", b"def"], size=9)
+
+        self.assertEqual(b"abcdef", received)
+        self.assertEqual(6, result)
+
+    def test_copy_stream_raises_when_the_source_ends_short(self):
+        # e.g. a dropped source connection: the stream just stops. Raising here, instead of returning, keeps a v11
+        # upload with a declared Content-Length from waiting for the missing bytes
+        received, result = self.copy_stream([b"abc", b"def"], size=10)
+
+        self.assertIsInstance(result, TM1pyFileTransferException)
+        self.assertEqual((6, 10), (result.sent, result.expected))
+        self.assertEqual(b"abcdef", received)
+
+    def test_copy_stream_raises_before_sending_past_the_size(self):
+        received, result = self.copy_stream([b"abc", b"def", b"ghi"], size=7)
+
+        self.assertIsInstance(result, TM1pyFileTransferException)
+        self.assertEqual((9, 7), (result.sent, result.expected))
+        self.assertEqual(b"abcdef", received)
+
+    def test_short_source_removes_the_target_file(self):
+        source, target = self.file_service(), self.file_service()
+
+        @contextmanager
+        def get_stream(*args, **kwargs):
+            yield iter([b"abc"])
+
+        def update_or_create(file_name, body, **kwargs):
+            list(body)
+
+        with patch.object(source, "get_size", return_value=10), patch.object(
+            source, "get_stream", get_stream
+        ), patch.object(target, "update_or_create", update_or_create), patch.object(target, "delete") as delete:
             with self.assertRaises(TM1pyFileTransferException):
                 target.transfer_from(source, SOURCE_FILE, target_file_name=TARGET_FILE)
 
