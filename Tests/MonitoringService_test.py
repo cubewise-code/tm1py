@@ -34,6 +34,11 @@ class TestMonitoringService(unittest.TestCase):
             or any(thread["Function"] == "GET /Threads" for thread in threads)
         )
 
+    @skip_if_version_higher_or_equal_than(version="12.0.0")
+    def test_get_active_threads_excludes_own_request(self):
+        threads = self.tm1.monitoring.get_active_threads()
+        self.assertFalse(any(thread["Function"] in ("GET /Threads", "GET /api/v1/Threads") for thread in threads))
+
     def test_get_active_users(self):
         current_user = self.tm1.security.get_current_user()
         active_users = self.tm1.monitoring.get_active_users()

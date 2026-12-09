@@ -38,7 +38,7 @@ class ThreadService(ObjectService):
         :return:
             list: TM1 threads as dict
         """
-        url = "/Threads?$filter=Function ne 'GET /Threads' and State ne 'Idle'"
+        url = "/Threads?$filter=Function ne 'GET /Threads' and Function ne 'GET /api/v1/Threads' and State ne 'Idle'"
         response = self._rest.GET(url, **kwargs)
         return response.json()["value"]
 
