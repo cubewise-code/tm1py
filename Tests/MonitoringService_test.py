@@ -89,6 +89,14 @@ class TestMonitoringService(unittest.TestCase):
         self.assertNotIn("User", sessions[0])
         self.assertNotIn("Threads", sessions[0])
 
+    def test_get_current_session(self):
+        session = self.tm1.sessions.get_current()
+        self.assertIn("ID", session)
+        self.assertIn("Context", session)
+        self.assertTrue(session["Active"])
+        sessions = self.tm1.sessions.get_all(include_user=False, include_threads=False)
+        self.assertIn(session["ID"], [s["ID"] for s in sessions])
+
     @classmethod
     def tearDownClass(cls):
         cls.tm1.logout()
