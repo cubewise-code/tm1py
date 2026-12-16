@@ -1,4 +1,4 @@
-from typing import List
+from typing import Dict, List
 
 from requests import Response
 
@@ -28,11 +28,13 @@ class SessionService(ObjectService):
         response = self._rest.GET(url, **kwargs)
         return response.json()["value"]
 
-    def get_current(self, **kwargs):
+    def get_current(self, **kwargs) -> Dict:
         url = "/ActiveSession"
 
-        response = self._rest.GET(url, **kwargs)
-        return response.json()["value"]
+        # /ActiveSession is a single entity, not a collection, so the response has no "value"
+        session = self._rest.GET(url, **kwargs).json()
+        session.pop("@odata.context", None)
+        return session
 
     def get_threads_for_current(self, exclude_idle: bool = True, **kwargs):
         url = "/ActiveSession/Threads?$filter=Function ne 'GET /ActiveSession/Threads' and Function ne 'GET /api/v1/ActiveSession/Threads'"
