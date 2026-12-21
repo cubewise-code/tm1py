@@ -2988,6 +2988,117 @@ class TestCellService(unittest.TestCase):
         self.assertEqual(self.total_value, sum(values))
 
     @skip_if_no_pandas
+    def test_execute_mdx_dataframes_async(self):
+        mdx_list = []
+        chunk_size = int(len(self.target_coordinates) / 4)
+        for chunk in range(5):
+            mdx = (
+                MdxBuilder.from_cube(self.cube_name)
+                .rows_non_empty()
+                .add_hierarchy_set_to_row_axis(
+                    MdxHierarchySet.all_members(self.dimension_names[0], self.dimension_names[0])
+                )
+                .add_hierarchy_set_to_row_axis(
+                    MdxHierarchySet.all_members(self.dimension_names[1], self.dimension_names[1]).subset(
+                        chunk * chunk_size, chunk_size
+                    )
+                )
+                .add_hierarchy_set_to_column_axis(
+                    MdxHierarchySet.all_members(self.dimension_names[2], self.dimension_names[2])
+                )
+                .to_mdx()
+            )
+            mdx_list.append(mdx)
+
+        dfs_async = self.tm1.cells.execute_mdx_dataframes_async(mdx_list)
+
+        # check type and one df per mdx
+        self.assertIsInstance(dfs_async, list)
+        self.assertEqual(len(mdx_list), len(dfs_async))
+
+        # check order: each df must equal the single-threaded result of the mdx at the same position
+        for mdx, df_async in zip(mdx_list, dfs_async):
+            self.assertIsInstance(df_async, pd.DataFrame)
+            df = self.tm1.cells.execute_mdx_dataframe(mdx)
+            self.assertTrue(df_async.equals(df))
+
+    @skip_if_no_pandas
+    def test_execute_mdx_dataframes_async_max_workers_2(self):
+        self.run_test_execute_mdx_dataframes_async(max_workers=2)
+
+    @skip_if_no_pandas
+    def test_execute_mdx_dataframes_async_max_workers_4(self):
+        self.run_test_execute_mdx_dataframes_async(max_workers=4)
+
+    @skip_if_no_pandas
+    def test_execute_mdx_dataframes_async_max_workers_8(self):
+        self.run_test_execute_mdx_dataframes_async(max_workers=8)
+
+    @skip_if_no_pandas
+    def test_execute_mdx_dataframes_async_use_blob(self):
+        self.run_test_execute_mdx_dataframes_async(max_workers=4, use_blob=True)
+
+    def run_test_execute_mdx_dataframes_async(self, max_workers, **kwargs):
+        # build 4 non-empty + 1 empty mdx queries, each one a different slice of dimension 2
+        mdx_list = []
+        chunk_size = int(len(self.target_coordinates) / 4)
+        for chunk in range(5):
+            mdx = (
+                MdxBuilder.from_cube(self.cube_name)
+                .rows_non_empty()
+                .add_hierarchy_set_to_row_axis(
+                    MdxHierarchySet.all_members(self.dimension_names[0], self.dimension_names[0])
+                )
+                .add_hierarchy_set_to_row_axis(
+                    MdxHierarchySet.all_members(self.dimension_names[1], self.dimension_names[1]).subset(
+                        chunk * chunk_size, chunk_size
+                    )
+                )
+                .add_hierarchy_set_to_column_axis(
+                    MdxHierarchySet.all_members(self.dimension_names[2], self.dimension_names[2])
+                )
+                .to_mdx()
+            )
+            mdx_list.append(mdx)
+
+        dfs_async = self.tm1.cells.execute_mdx_dataframes_async(mdx_list, max_workers=max_workers, **kwargs)
+
+        # check type and one df per mdx
+        self.assertIsInstance(dfs_async, list)
+        self.assertEqual(len(mdx_list), len(dfs_async))
+
+        # the non-empty slices must differ from each other, otherwise the order check below proves nothing
+        for i in range(4):
+            for j in range(i + 1, 4):
+                self.assertFalse(dfs_async[i].equals(dfs_async[j]))
+
+        # check order: each df must equal the single-threaded result of the mdx at the same position
+        for mdx, df_async in zip(mdx_list, dfs_async):
+            self.assertIsInstance(df_async, pd.DataFrame)
+            df = self.tm1.cells.execute_mdx_dataframe(mdx, **kwargs)
+            self.assertTrue(df_async.equals(df))
+
+    @skip_if_no_pandas
+    def test_execute_mdx_dataframes_async_single_mdx(self):
+        mdx = """SELECT
+                       NON EMPTY {[TM1PY_TESTS_CELL_DIMENSION1].[TM1PY_TESTS_CELL_DIMENSION1].MEMBERS} *
+                       {[TM1PY_TESTS_CELL_DIMENSION2].[TM1PY_TESTS_CELL_DIMENSION2].MEMBERS} *
+                       {[TM1PY_TESTS_CELL_DIMENSION3].[TM1PY_TESTS_CELL_DIMENSION3].MEMBERS} ON 0
+                       FROM [TM1PY_TESTS_CELL_CUBE]"""
+        # build a reference "single-threaded" df for comparison
+        df = self.tm1.cells.execute_mdx_dataframe(mdx)
+
+        dfs_async = self.tm1.cells.execute_mdx_dataframes_async([mdx])
+
+        # check a list with exactly one df comes back
+        self.assertIsInstance(dfs_async, list)
+        self.assertEqual(1, len(dfs_async))
+        self.assertIsInstance(dfs_async[0], pd.DataFrame)
+
+        # check async df is equal to reference df
+        self.assertTrue(dfs_async[0].equals(df))
+
+    @skip_if_no_pandas
     def test_execute_mdx_dataframe(self):
         mdx = (
             MdxBuilder.from_cube(self.cube_name)

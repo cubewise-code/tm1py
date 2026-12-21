@@ -2988,7 +2988,7 @@ class CellService(ObjectService):
         shaped: bool = False,
         mdx_headers: bool = False,
         **kwargs,
-    ) -> list[pd.DataFrame]:
+    ) -> List["pd.DataFrame"]:
 
         def _execute_mdx_dataframe(mdx: Union[str, MdxBuilder]):
             return self.execute_mdx_dataframe(
