@@ -383,9 +383,8 @@ class ProcessService(ObjectService):
         if response.status_code not in [200, 201]:
             return None
 
-        # response transformation necessary in TM1 < v11. Not required for v12
-        if response.content.startswith(b"HTTP/"):
-            response = self._rest.build_response_from_binary_response(response.content)
+        response = self._rest._transform_async_response(response)
+        self._rest.verify_response(response)
 
         return self._execute_with_return_parse_response(response)
 
